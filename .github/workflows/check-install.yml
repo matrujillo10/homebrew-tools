@@ -1,0 +1,53 @@
+name: SIV 0.1.1 Homebrew install
+on:
+  push:
+    branches: [checks/siv-0.1.1]
+permissions: {}
+jobs:
+  install:
+    if: github.repository == 'matrujillo10/homebrew-tools'
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_AUTOREMOVE: "1"
+    steps:
+      - name: Verify the public formula and notarized commands
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(brew --prefix)" = /opt/homebrew
+          sw_vers
+          brew --version
+          for c in siv siv-extract-sql siv-extract-k8s siv-extract-scip; do
+            if command -v "$c"; then exit 1; fi
+          done
+          curl --fail --silent --show-error --proto '=https' -o siv.rb https://raw.githubusercontent.com/matrujillo10/homebrew-tools/main/Formula/siv.rb
+          echo '134ef487f451475e431b1d298e14466a5022c562706cd9566aa46a0c881a6300  siv.rb' | shasum -a 256 -c -
+          brew install matrujillo10/tools/siv
+          p=$(brew --prefix matrujillo10/tools/siv)
+          test -n "$p"
+          cmp siv.rb "$(brew --repository matrujillo10/tools)/Formula/siv.rb"
+          (cd "$p/libexec" && echo '014d46ea27760e5599cfc1663e0b49c07032282c9159d76c18434fe2bb2cccf2  FILES.sha256' | shasum -a 256 -c - && shasum -a 256 -c FILES.sha256)
+          for c in siv siv-extract-sql siv-extract-k8s siv-extract-scip; do
+            test "$(command -v "$c")" = "/opt/homebrew/bin/$c"
+            codesign --verify --strict -R=notarized --check-notarization "$p/libexec/bin/$c"
+            test "$("$c" --version)" = "$c 0.1.1"
+            "$c" --version
+          done
+          cp -R "$p/libexec/share/siv/stdlib" .
+          siv --project stdlib/examples/data doctor | tee doctor.txt
+          grep -F 'siv-extract-sql  [OK] siv-extract-sql 0.1.1' doctor.txt
+          rc=0
+          siv --project stdlib/examples/data run --static --no-cache >result.txt || rc=$?
+          cat result.txt
+          test "$rc" = 1
+          test "$(grep -c 'violating entity:' result.txt)" = 7
+          grep -F 'error=0 no_evidence=0' result.txt
+          brew uninstall matrujillo10/tools/siv
+          for c in siv siv-extract-sql siv-extract-k8s siv-extract-scip; do
+            test ! -e "/opt/homebrew/bin/$c" && test ! -L "/opt/homebrew/bin/$c" || exit 1
+          done
